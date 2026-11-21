@@ -26,12 +26,19 @@ npm install
 npm run apk
 ```
 
-`npm run apk` = copy web assets → `npx cap copy android` → `gradlew assembleDebug`.
+`npm run apk` = copy web assets → `npx cap copy android` → `gradlew assembleDebug`
+→ copy the result to **`TA Diary.apk`**.
+
+If Gradle says `JAVA_HOME is not set`, point it at Android Studio's bundled Java first
+(PowerShell): `$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"`.
+That Java is very new (25); Gradle 8.2.1 cannot compile *changed* `.gradle` files with it
+("Unsupported class file major version 69"). If you edit any `.gradle` file, install
+**JDK 17** and set `JAVA_HOME` to it instead.
 
 Output APK:
 
 ```
-android/app/build/outputs/apk/debug/app-debug.apk
+android/app/build/outputs/apk/debug/TA Diary.apk
 ```
 
 Copy that file to a phone and open it to install (enable *Install unknown apps*

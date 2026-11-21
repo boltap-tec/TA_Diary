@@ -7,7 +7,7 @@
     "build": "node scripts/gen-config.js",
     "start": "python -m http.server 8891",
     "copy:web": "node scripts/copy-web.mjs",
-    "apk": "node scripts/copy-web.mjs && npx cap copy android && cd android && gradlew.bat assembleDebug"
+    "apk": "node scripts/copy-web.mjs && npx cap copy android && cd android && .\\gradlew.bat assembleDebug && cd .. && node scripts/name-apk.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.1",
