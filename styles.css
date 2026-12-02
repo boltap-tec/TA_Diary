@@ -266,9 +266,10 @@ input:focus,select:focus,textarea:focus,
 /* ---------- Report sheet ---------- */
 .sheet{position:fixed;inset:0;z-index:60;background:#e8eaed;display:none;flex-direction:column}
 .sheet.open{display:flex}
-.sheet-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);padding-top:max(10px,env(safe-area-inset-top))}
+.sheet-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);padding-top:max(10px,env(safe-area-inset-top))}
 .sheet-bar .btn{flex:0 0 auto;padding:10px 15px;font-size:14px}
 .sheet-title{font-weight:800;font-size:15px}
+.doc table.aptt .aptmiss{background:#fde9c8}
 .sheet-body{flex:1;overflow:auto;padding:18px}
 /* On-screen preview: each page is a white sheet on a light canvas. No forced
    full-page min-height — that made short pages (PART-B) spill into a blank

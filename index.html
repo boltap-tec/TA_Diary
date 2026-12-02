@@ -262,6 +262,12 @@
         <div class="rc-body"><div class="rc-t" data-i18n="Visit Report">Visit Report</div><div class="rc-s" data-i18n="Office hardware / software status">Office hardware / software status</div></div>
         <div class="rc-arrow">›</div>
       </button>
+      <button class="report-card" data-r="aptword">
+        <div class="rc-ico rc-b">📊</div>
+        <div class="rc-body"><div class="rc-t" data-i18n="Word → APT Excel">Word → APT Excel</div><div class="rc-s" data-i18n="Convert a Word journey table for APT upload">Convert a Word journey table for APT upload</div></div>
+        <div class="rc-arrow">›</div>
+      </button>
+      <input type="file" id="aptWordFile" accept=".docx,.doc,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
     </div>
   </section>
 
@@ -366,6 +372,7 @@
     <div class="sheet-title" id="sheetTitle">Report</div>
     <button class="btn ghost" id="sheetShare" data-i18n="📤 Share">📤 Share</button>
     <button class="btn ghost" id="sheetWord">⬇ Word</button>
+    <button class="btn ghost" id="sheetApt" style="display:none">⬇ APT Excel</button>
     <button class="btn ghost" id="sheetPrintNow" data-i18n="🖨 Print">🖨 Print</button>
     <button class="btn primary" id="sheetPrint">⬇ PDF</button>
   </div>

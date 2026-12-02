@@ -454,6 +454,7 @@ const I18N = { ta: {
   "From date":"தொடக்க தேதி","This fortnight":"இந்த பட்சம்","TA Bill (Tour)":"TA பில் (சுற்றுப்பயணம்)",
   "GAR-14A + food certificate":"GAR-14A + உணவு சான்று","Tour Diary":"சுற்றுப்பயண நாட்குறிப்பு",
   "Fortnightly diary of journeys":"பயணங்களின் பட்ச நாட்குறிப்பு","Visit Report":"வருகை அறிக்கை",
+  "Word → APT Excel":"Word → APT Excel","Convert a Word journey table for APT upload":"Word பயண அட்டவணையை APT பதிவேற்றத்திற்கு மாற்று",
   "Office hardware / software status":"அலுவலக வன்பொருள் / மென்பொருள் நிலை",
   // Visit form
   "Office Visit Report":"அலுவலக வருகை அறிக்கை","Office visited":"பார்வையிட்ட அலுவலகம்","Pincode":"பின்கோடு",
@@ -1328,9 +1329,10 @@ function renderReportSummary(){
     <div class="row"><span>Net payable</span><span>₹${net.toFixed(2)}</span></div>`;
 }
 $$('.report-card').forEach(c=>c.onclick=()=>{
+  if(c.dataset.r==='aptword'){ $('#aptWordFile').click(); return; }
   if(!DB.p){ toast('Select an officer first'); return; }
   const r=c.dataset.r;
-  if(r==='ta'){ openSheet('TA Bill (Tour)', docTA()); wireTADoc(); }
+  if(r==='ta'){ openSheet('TA Bill (Tour)', docTA(), ()=>exportAptExcel(aptRowsFromEntries())); wireTADoc(); }
   if(r==='diary') openSheet('Tour Diary', docDiary());
   if(r==='visit') go('visit');
 });
@@ -1710,7 +1712,11 @@ function docVisit(v){
 /* =========================================================
    SHEET / MENU / BACKUP
    ========================================================= */
-function openSheet(title,html){ $('#sheetTitle').textContent=title; $('#sheetBody').innerHTML=html; $('#sheet').classList.add('open'); }
+let sheetAptExport=null;   // set when the open sheet can be saved as APT Excel
+function openSheet(title,html,aptExport){
+  sheetAptExport=aptExport||null; $('#sheetApt').style.display=aptExport?'':'none';
+  $('#sheetTitle').textContent=title; $('#sheetBody').innerHTML=html; $('#sheet').classList.add('open');
+}
 $('#sheetClose').onclick=()=>$('#sheet').classList.remove('open');
 
 /* =========================================================
@@ -2073,6 +2079,189 @@ async function exportExcel(){
   markBackupDone(); if(!isNative()) toast('Excel exported ✓');
 }
 $('#miExcel').onclick=exportExcel;
+
+/* =========================================================
+   APT EXCEL  (journey table upload format of the APT software)
+   Same sheet name, headers and all-text cells as APT's own
+   Journey_Details_Template.xlsx — only the table, no headings/totals.
+   ========================================================= */
+const APT_HEAD=['From Date','From Time','From Place','To Date','To Time','To Place','Mode','Distance (Km)','Fare Paid','Remarks'];
+const aptText=s=>String(s??'').replace(/\s+/g,' ').trim();
+const aptMode=m=>{ m=aptText(m); return /^(by\s+)?train$/i.test(m)?'Rail':m; };   // APT's template calls it "Rail"
+const aptNum=v=>{ const m=String(v??'').replace(/,/g,'').match(/\d+(\.\d+)?/); return m?String(+m[0]):'0'; };
+
+function aptRowsFromEntries(){
+  return entriesInRange().filter(e=>isField(e.today)).map(e=>[
+    fmtDate(e.fromDate), fmtTime24(e.fromTime), aptText(e.officeFrom),
+    fmtDate(e.toDate||e.fromDate), fmtTime24(e.toTime), aptText(e.officeTo),
+    aptMode(e.mode), aptNum(e.distance), aptNum(e.fare), aptText(e.taShort||e.diaryShort||e.purpose) ]);
+}
+async function exportAptExcel(rows){
+  if(!window.XLSX){ toast('Excel engine not loaded'); return; }
+  if(!rows.length){ toast('No journeys in this period'); return; }
+  const ws=XLSX.utils.aoa_to_sheet([APT_HEAD,...rows]);          // every value is a string → text cells
+  Object.keys(ws).forEach(k=>{ if(/^[AD]\d+$/.test(k)) ws[k].z='@'; });   // date columns: Text format, as in the template
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'JourneyDetails');
+  const arr=XLSX.write(wb,{type:'array',bookType:'xlsx'});
+  try{
+    await deliverFile(new Blob([arr],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), 'APT Excel.xlsx', false);
+    if(!isNative()) toast('APT Excel saved ✓');
+  }catch(e){ toast('Could not save: '+e.message); }
+}
+
+/* ---- Word → APT Excel: read every table out of a Word file ----
+   A table is an array of rows; a row is an array of {t:text, cont:true if this
+   cell only continues a vertically merged cell above, span:true if it only
+   continues a horizontally merged cell}. */
+function docxTables(buf){
+  const zip=XLSX.CFB.read(new Uint8Array(buf),{type:'array'});
+  const file=XLSX.CFB.find(zip,'/word/document.xml');
+  if(!file) throw new Error('Not a Word document');
+  const xml=new DOMParser().parseFromString(new TextDecoder().decode(new Uint8Array(file.content)),'application/xml');
+  const all=(n,tag)=>[...n.getElementsByTagNameNS('*',tag)];
+  const up=(n,tag)=>{ for(n=n.parentNode;n;n=n.parentNode) if(n.localName===tag) return n; return null; };
+  const val=n=>n&&(n.getAttribute('w:val')||n.getAttribute('val'));
+  const runText=n=>{
+    if(n.localName==='t') return n.textContent;
+    if(n.localName==='noBreakHyphen') return '-';
+    return ['br','cr','tab'].includes(n.localName) && n.parentNode.localName==='r' ? ' ' : '';
+  };
+  const cellText=tc=>all(tc,'p').filter(p=>up(p,'tc')===tc)
+    .map(p=>all(p,'*').filter(n=>up(n,'p')===p).map(runText).join('')).join(' ');
+  return all(xml,'tbl').map(tbl=>{
+    const out=[];
+    all(tbl,'tr').filter(tr=>up(tr,'tbl')===tbl).forEach(tr=>{
+      const row=[], above=out[out.length-1]||[];
+      all(tr,'tc').filter(tc=>up(tc,'tr')===tr).forEach(tc=>{
+        const own=tag=>all(tc,tag).find(n=>up(n,'tc')===tc);
+        const vm=own('vMerge'), cont=!!vm && val(vm)!=='restart';
+        const text=cont&&above[row.length] ? above[row.length].t : aptText(cellText(tc));
+        const span=+val(own('gridSpan'))||1;
+        for(let i=0;i<span;i++) row.push({t:text,cont,span:i>0});
+      });
+      out.push(row);
+    });
+    return out;
+  });
+}
+function htmlTables(text){   // ".doc" files saved by this app are HTML inside
+  const doc=new DOMParser().parseFromString(text,'text/html');
+  doc.querySelectorAll('br').forEach(b=>b.replaceWith(' '));
+  return [...doc.querySelectorAll('table')].map(tbl=>{
+    const out=[...tbl.rows].map(()=>[]);
+    [...tbl.rows].forEach((tr,r)=>{
+      let c=0;
+      [...tr.cells].forEach(td=>{
+        while(out[r][c]) c++;
+        const text=aptText(td.textContent);
+        for(let i=0;i<td.rowSpan && r+i<out.length;i++)
+          for(let j=0;j<td.colSpan;j++) out[r+i][c+j]={t:text,cont:i>0,span:j>0};
+        c+=td.colSpan;
+      });
+    });
+    return out;
+  });
+}
+
+/* ---- dates & times as people type them in Word ---- */
+const APT_DATE=/\b(\d{4})-(\d{1,2})-(\d{1,2})\b|\b(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{4}|\d{2})\b|\b(\d{1,2})[\s.\-]*([A-Za-z]{3})[A-Za-z]*[\s.,\-]*(\d{4}|\d{2})\b/;
+function aptDate(s){
+  const m=String(s||'').match(APT_DATE); if(!m) return '';
+  let y,mo,d;
+  if(m[1]){ y=m[1]; mo=+m[2]; d=+m[3]; }
+  else if(m[4]){ d=+m[4]; mo=+m[5]; y=m[6]; }
+  else { d=+m[7]; mo=MON.indexOf(m[8].toUpperCase())+1; y=m[9]; }
+  if(mo<1||mo>12||d<1||d>31) return '';
+  return `${String(d).padStart(2,'0')}/${String(mo).padStart(2,'0')}/${y.length===2?'20'+y:y}`;
+}
+function aptTime(s){
+  s=String(s||'').replace(APT_DATE,' ');
+  const m=s.match(/(\d{1,2})\s*[:.]\s*(\d{2})(?!\d)(?:\s*[:.]\s*\d{2})?\s*([ap])?/i)
+    || s.match(/\b(\d{2})(\d{2})\b/) || s.match(/\b(\d{1,2})()\s*([ap])\.?\s*m/i);
+  if(!m) return '';
+  let h=+m[1]; const mi=m[2]||'00', ap=(m[3]||'').toLowerCase();
+  if(ap==='p'&&h<12) h+=12;
+  if(ap==='a'&&h===12) h=0;
+  return h>23||+mi>59?'':`${String(h).padStart(2,'0')}:${mi}`;
+}
+
+/* Which APT column does each Word column feed? Decided from its heading text. */
+function aptColumns(heads){
+  const map={};
+  const put=(k,i)=>{ if(map[k]===undefined) map[k]=i; };
+  heads.forEach((h,i)=>{
+    const s=h.toLowerCase();
+    if(/remark|purpose/.test(s)) return put('remarks',i);
+    if(/mileage/.test(s)) return put('mileage',i);
+    if(/distance|\bdist\b|\bkms?\b/.test(s)) return put('dist',i);
+    if(/fare/.test(s)) return put('fare',i);
+    if(/\bmode\b|convey/.test(s)) return put('mode',i);
+    const side=/\bfrom\b|depart/.test(s)?'from':/\bto\b|arriv/.test(s)?'to':'';
+    const date=/\bdate\b/.test(s), time=/\btime\b|\bhours?\b|\bhrs\b/.test(s);
+    if(date) put(side+'Date',i);
+    if(time) put(side+'Time',i);
+    if(!date&&!time&&side) put(side+'Place',i);
+  });
+  return map.fromPlace!==undefined && map.toPlace!==undefined && (map.fromDate!==undefined||map.Date!==undefined) ? map : null;
+}
+/* All journey tables of the document → APT rows. `skipped` = dated rows that had no From/To place. */
+function aptRowsFromTables(tables){
+  const rows=[]; let skipped=0, last=null;   // last = layout of the previous journey table, for a continuation without headings
+  tables.forEach(tb=>{
+    const width=Math.max(0,...tb.map(r=>r.length));
+    const first=tb.findIndex(r=>r.some(c=>c&&aptDate(c.t)));
+    if(first<0) return;
+    const heads=Array.from({length:width},(_,i)=>{
+      const parts=[];
+      tb.slice(0,first).forEach(r=>{ const c=r[i]; if(c&&c.t&&!c.cont&&!parts.includes(c.t)) parts.push(c.t); });
+      return parts.join(' ');
+    });
+    let map=aptColumns(heads);
+    if(!map && last && last.width===width && first===0) map=last.map;
+    if(!map) return;
+    last={width,map};
+    let prevDate='';
+    tb.slice(first).forEach(r=>{
+      if(r.some(c=>c&&/^(grand\s+|sub\s*-?\s*)?total\b/i.test(c.t))) return;
+      const cell=k=>{ const c=r[map[k]]; return c&&!c.span?c.t:''; };
+      const num=k=>{ const c=r[map[k]]; return c&&!c.cont&&!c.span?aptNum(c.t):'0'; };   // a merged amount counts once
+      const ownDate=aptDate(cell('fromDate')||cell('Date'));
+      const fromPlace=cell('fromPlace'), toPlace=cell('toPlace');
+      if(!fromPlace||!toPlace){ if(ownDate) skipped++; return; }
+      const fromDate=ownDate||prevDate; prevDate=fromDate;
+      const time=side=>aptTime(cell(side+'Time')||cell(side+'Date'));   // "Date & Time" columns hold both
+      rows.push([fromDate, time('from'), fromPlace, aptDate(cell('toDate'))||fromDate, time('to'), toPlace,
+        aptMode(cell('mode')), num(map.dist!==undefined?'dist':'mileage'), num('fare'), cell('remarks')]);
+    });
+  });
+  return {rows,skipped};
+}
+
+function docAptPreview(rows,skipped,name){
+  const missing=rows.filter(r=>r.slice(0,7).some(v=>!v)).length;
+  return `<div class="doc">
+    <h2>APT Excel — ${esc(name)}</h2>
+    <div class="kv"><b>${rows.length}</b> journey(s) found.${skipped?` <b>${skipped}</b> dated row(s) without From / To place were left out.`:''}${missing?` <b>${missing}</b> row(s) have blank cells (shaded) — fill them in the Excel before uploading.`:''}</div>
+    <table class="aptt"><thead><tr>${APT_HEAD.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r=>`<tr>${r.map((v,i)=>`<td${!v&&i<7?' class="aptmiss"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+  </div>`;
+}
+async function convertWord(file){
+  if(!window.XLSX){ toast('Excel engine not loaded'); return; }
+  try{
+    const buf=await file.arrayBuffer(), b=new Uint8Array(buf);
+    let tables;
+    if(b[0]===0x50&&b[1]===0x4B) tables=docxTables(buf);
+    else if(b[0]===0xD0&&b[1]===0xCF){ alert('This is an old-format Word file (.doc).\n\nOpen it in Word, choose Save As → Word Document (.docx), then upload that file.'); return; }
+    else tables=htmlTables(new TextDecoder().decode(b));
+    const {rows,skipped}=aptRowsFromTables(tables);
+    if(!rows.length){ alert('No journey table found in this Word file.\n\nThe table needs a heading row with From / To place and date columns.'); return; }
+    openSheet('APT Excel', docAptPreview(rows,skipped,file.name), ()=>exportAptExcel(rows));
+  }catch(e){ console.warn('word convert',e); alert('Could not read this Word file.'); }
+}
+$('#aptWordFile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(f) convertWord(f); };
+$('#sheetApt').onclick=()=>{ if(sheetAptExport) sheetAptExport(); };
 
 /* ---- Weekly backup reminder (admin) ---- */
 function markBackupDone(){ LS.set('ta_last_backup', todayISO()); refreshBackupBell(); }
