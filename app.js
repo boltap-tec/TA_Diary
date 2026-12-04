@@ -2089,6 +2089,16 @@ const APT_HEAD=['From Date','From Time','From Place','To Date','To Time','To Pla
 const aptText=s=>String(s??'').replace(/\s+/g,' ').trim();
 const aptMode=m=>{ m=aptText(m); return /^(by\s+)?train$/i.test(m)?'Rail':m; };   // APT's template calls it "Rail"
 const aptNum=v=>{ const m=String(v??'').replace(/,/g,'').match(/\d+(\.\d+)?/); return m?String(+m[0]):'0'; };
+/* APT accepts plain text only: letters, digits, spaces, "," and "." — at most 50 characters
+   (cut at a word boundary). Applied to the Remarks column only. */
+const APT_MAX=50, APT_TEXT_COLS=[9];   // Remarks
+function aptClean(s){
+  s=aptText(String(s??'').replace(/['"`‘’“”]/g,'').replace(/[^\p{L}\p{M}\p{N}\s,.]/gu,' ')).replace(/\s+([,.])/g,'$1').replace(/^[,.\s]+/,'');
+  if(s.length<=APT_MAX) return s;
+  const cut=s.slice(0,APT_MAX+1), sp=cut.lastIndexOf(' ');
+  return (sp>APT_MAX*0.6?cut.slice(0,sp):s.slice(0,APT_MAX)).replace(/[,.\s]+$/,'');
+}
+const aptCleanRow=r=>r.map((v,i)=>APT_TEXT_COLS.includes(i)?aptClean(v):v);
 
 function aptRowsFromEntries(){
   return entriesInRange().filter(e=>isField(e.today)).map(e=>[
@@ -2099,6 +2109,7 @@ function aptRowsFromEntries(){
 async function exportAptExcel(rows){
   if(!window.XLSX){ toast('Excel engine not loaded'); return; }
   if(!rows.length){ toast('No journeys in this period'); return; }
+  rows=rows.map(aptCleanRow);
   const ws=XLSX.utils.aoa_to_sheet([APT_HEAD,...rows]);          // every value is a string → text cells
   Object.keys(ws).forEach(k=>{ if(/^[AD]\d+$/.test(k)) ws[k].z='@'; });   // date columns: Text format, as in the template
   const wb=XLSX.utils.book_new();
@@ -2244,7 +2255,7 @@ function docAptPreview(rows,skipped,name){
     <h2>APT Excel — ${esc(name)}</h2>
     <div class="kv"><b>${rows.length}</b> journey(s) found.${skipped?` <b>${skipped}</b> dated row(s) without From / To place were left out.`:''}${missing?` <b>${missing}</b> row(s) have blank cells (shaded) — fill them in the Excel before uploading.`:''}</div>
     <table class="aptt"><thead><tr>${APT_HEAD.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map(r=>`<tr>${r.map((v,i)=>`<td${!v&&i<7?' class="aptmiss"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <tbody>${rows.map(aptCleanRow).map(r=>`<tr>${r.map((v,i)=>`<td${!v&&i<7?' class="aptmiss"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
   </div>`;
 }
 async function convertWord(file){
