@@ -454,7 +454,7 @@ const I18N = { ta: {
   "From date":"தொடக்க தேதி","This fortnight":"இந்த பட்சம்","TA Bill (Tour)":"TA பில் (சுற்றுப்பயணம்)",
   "GAR-14A + food certificate":"GAR-14A + உணவு சான்று","Tour Diary":"சுற்றுப்பயண நாட்குறிப்பு",
   "Fortnightly diary of journeys":"பயணங்களின் பட்ச நாட்குறிப்பு","Visit Report":"வருகை அறிக்கை",
-  "Word → APT Excel":"Word → APT Excel","Convert a Word journey table for APT upload":"Word பயண அட்டவணையை APT பதிவேற்றத்திற்கு மாற்று",
+  "Word / Excel → APT Excel":"Word / Excel → APT Excel","Convert a Word or Excel journey table for APT upload":"Word / Excel பயண அட்டவணையை APT பதிவேற்றத்திற்கு மாற்று",
   "Office hardware / software status":"அலுவலக வன்பொருள் / மென்பொருள் நிலை",
   // Visit form
   "Office Visit Report":"அலுவலக வருகை அறிக்கை","Office visited":"பார்வையிட்ட அலுவலகம்","Pincode":"பின்கோடு",
@@ -2214,39 +2214,113 @@ function aptColumns(heads){
     if(time) put(side+'Time',i);
     if(!date&&!time&&side) put(side+'Place',i);
   });
-  return map.fromPlace!==undefined && map.toPlace!==undefined && (map.fromDate!==undefined||map.Date!==undefined) ? map : null;
+  // one key per APT column: a plain "Date"/"Time" heading feeds the From side, Mileage stands in for Distance
+  const m={...map};
+  if(m.fromDate===undefined) m.fromDate=map.Date;
+  if(m.fromTime===undefined) m.fromTime=map.Time;
+  if(m.dist===undefined) m.dist=map.mileage;
+  const out={}; APT_FIELDS.forEach(f=>{ if(m[f.k]!==undefined) out[f.k]=m[f.k]; });
+  return out;
 }
-/* All journey tables of the document → APT rows. `skipped` = dated rows that had no From/To place. */
-function aptRowsFromTables(tables){
-  const rows=[]; let skipped=0, last=null;   // last = layout of the previous journey table, for a continuation without headings
-  tables.forEach(tb=>{
+/* The APT columns, in sheet order; `req` = needed to read a journey at all. */
+const APT_FIELDS=[
+  {k:'fromDate',l:'From Date',req:1},{k:'fromTime',l:'From Time'},{k:'fromPlace',l:'From Place',req:1},
+  {k:'toDate',l:'To Date'},{k:'toTime',l:'To Time'},{k:'toPlace',l:'To Place',req:1},
+  {k:'mode',l:'Mode'},{k:'dist',l:'Distance (Km)'},{k:'fare',l:'Fare Paid'},{k:'remarks',l:'Remarks'}];
+const aptMapOk=m=>!!m && APT_FIELDS.every(f=>!f.req||m[f.k]!==undefined);
+
+/* Every table that holds dated rows: its headings (text above the first dated row),
+   the column map guessed from them, and the first dated row as a sample. */
+function aptLayouts(tables){
+  return tables.map(tb=>{
     const width=Math.max(0,...tb.map(r=>r.length));
     const first=tb.findIndex(r=>r.some(c=>c&&aptDate(c.t)));
-    if(first<0) return;
+    if(first<0) return null;
     const heads=Array.from({length:width},(_,i)=>{
       const parts=[];
       tb.slice(0,first).forEach(r=>{ const c=r[i]; if(c&&c.t&&!c.cont&&!parts.includes(c.t)) parts.push(c.t); });
       return parts.join(' ');
     });
-    let map=aptColumns(heads);
-    if(!map && last && last.width===width && first===0) map=last.map;
+    const sample=Array.from({length:width},(_,i)=>{   // first non-empty value below the headings
+      for(const r of tb.slice(first)){ const c=r[i]; if(c&&c.t) return c.t; } return '';
+    });
+    return {tb,first,width,heads,sample,auto:aptColumns(heads)};
+  }).filter(Boolean);
+}
+/* The table the user maps: the first one whose headings were recognised, else the longest. */
+const aptMainLayout=ls=>ls.find(l=>aptMapOk(l.auto)) || ls.slice().sort((a,b)=>(b.tb.length-b.first)-(a.tb.length-a.first))[0];
+
+/* All journey tables → APT rows. Tables as wide as the main one use the confirmed map
+   (continuation pages often repeat or drop the headings); others use their own headings.
+   `skipped` = dated rows without From / To place. */
+function aptRowsFromLayouts(layouts, main, mainMap){
+  const rows=[]; let skipped=0;
+  layouts.forEach(L=>{
+    const map = L.width===main.width ? mainMap : (aptMapOk(L.auto) ? L.auto : null);
     if(!map) return;
-    last={width,map};
     let prevDate='';
-    tb.slice(first).forEach(r=>{
+    L.tb.slice(L.first).forEach(r=>{
       if(r.some(c=>c&&/^(grand\s+|sub\s*-?\s*)?total\b/i.test(c.t))) return;
       const cell=k=>{ const c=r[map[k]]; return c&&!c.span?c.t:''; };
       const num=k=>{ const c=r[map[k]]; return c&&!c.cont&&!c.span?aptNum(c.t):'0'; };   // a merged amount counts once
-      const ownDate=aptDate(cell('fromDate')||cell('Date'));
+      const ownDate=aptDate(cell('fromDate'));
       const fromPlace=cell('fromPlace'), toPlace=cell('toPlace');
       if(!fromPlace||!toPlace){ if(ownDate) skipped++; return; }
       const fromDate=ownDate||prevDate; prevDate=fromDate;
       const time=side=>aptTime(cell(side+'Time')||cell(side+'Date'));   // "Date & Time" columns hold both
       rows.push([fromDate, time('from'), fromPlace, aptDate(cell('toDate'))||fromDate, time('to'), toPlace,
-        aptMode(cell('mode')), num(map.dist!==undefined?'dist':'mileage'), num('fare'), cell('remarks')]);
+        aptMode(cell('mode')), num('dist'), num('fare'), cell('remarks')]);
     });
   });
   return {rows,skipped};
+}
+
+/* ---- Column mapping: ask when something is not matched, then show the final mapping to confirm.
+   A confirmed mapping is remembered for files with the same headings. ---- */
+const colLetter=i=>{ let s=''; for(i++;i>0;i=Math.floor((i-1)/26)) s=String.fromCharCode(65+(i-1)%26)+s; return s; };
+const aptHeadSig=L=>L.width+'|'+L.heads.map(h=>h.toLowerCase()).join('|');
+function aptColName(L,i){ return `${colLetter(i)} · ${L.heads[i]||'(no heading)'}`; }
+const aptUnused=(L,map)=>{ const used=new Set(Object.values(map));
+  return L.heads.map((h,i)=>i).filter(i=>!used.has(i) && (L.heads[i]||L.sample[i])); };
+
+async function askAptMapping(L, start){
+  const opts=sel=>`<option value="">— Not in file —</option>`+L.heads.map((h,i)=>
+    `<option value="${i}"${sel===i?' selected':''}>${esc(aptColName(L,i))}${L.sample[i]?' (e.g. '+esc(L.sample[i].slice(0,24))+')':''}</option>`).join('');
+  const html=`Pick which column of your file goes into each APT column. <b>*</b> = needed.<br>
+    <span style="font-size:12px">If From / To Time is not set, the time is read from the Date column.</span>
+    <div style="margin-top:12px">${APT_FIELDS.map(f=>`
+      <label style="display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center;margin:0 0 6px;font-size:13px;font-weight:700;color:var(--ink)">${f.l}${f.req?' *':''}
+        <select data-f="${f.k}" style="padding:8px 10px;font-size:13px">${opts(start[f.k])}</select></label>`).join('')}</div>`;
+  const read=()=>{ const m={}; $$('#askMsg select[data-f]').forEach(s=>{ if(s.value!=='') m[s.dataset.f]=+s.value; }); return m; };
+  const k=await askChoice('Map columns', html,
+    [{key:'next',label:'Next — review mapping',primary:true},{key:'cancel',label:'Cancel'}],
+    ()=>{ const upd=()=>{ $('#askBtns [data-k="next"]').disabled=!aptMapOk(read()); };
+          $$('#askMsg select').forEach(s=>s.onchange=upd); upd(); });
+  return k==='next'?read():null;
+}
+function aptMappingSummary(L,map){
+  const unused=aptUnused(L,map);
+  return `<table class="aptt" style="width:100%;font-size:13px"><thead><tr><th>APT column</th><th>From your file</th><th>Sample</th></tr></thead><tbody>
+    ${APT_FIELDS.map(f=>{ const i=map[f.k];
+      return `<tr><td><b>${f.l}</b></td>`+(i===undefined
+        ? `<td class="aptmiss" colspan="2">${/Time$/.test(f.k)?'— (taken from the Date column)':/^toDate$/.test(f.k)?'— (same as From Date)':'— (left blank)'}</td>`
+        : `<td>${esc(aptColName(L,i))}</td><td>${esc(L.sample[i]||'')}</td>`)+`</tr>`; }).join('')}
+    </tbody></table>`+
+    (unused.length?`<div style="margin-top:10px;font-size:13px">Not used: ${unused.map(i=>esc(aptColName(L,i))).join(', ')}</div>`:'');
+}
+/* Resolves with the confirmed map, or null if the user cancelled. */
+async function confirmAptMapping(L){
+  const saved=LS.get('ta_apt_colmaps',{}), sig=aptHeadSig(L);
+  let map=saved[sig] ? {...saved[sig]} : {...L.auto};
+  // Ask first when a needed column is missing or a column of the file is not used (unless already decided for these headings)
+  if(!aptMapOk(map) || (!saved[sig] && aptUnused(L,map).length)){ map=await askAptMapping(L,map); if(!map) return null; }
+  for(;;){
+    const k=await askChoice('Mapping summary', aptMappingSummary(L,map),
+      [{key:'ok',label:'Confirm & convert',primary:true},{key:'edit',label:'Change mapping'},{key:'cancel',label:'Cancel'}]);
+    if(k==='ok'){ saved[sig]=map; LS.set('ta_apt_colmaps',saved); return map; }
+    if(k!=='edit') return null;
+    const m=await askAptMapping(L,map); if(!m) return null; map=m;
+  }
 }
 
 function docAptPreview(rows,skipped,name){
@@ -2258,26 +2332,75 @@ function docAptPreview(rows,skipped,name){
     <tbody>${rows.map(aptCleanRow).map(r=>`<tr>${r.map((v,i)=>`<td${!v&&i<7?' class="aptmiss"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
   </div>`;
 }
+/* ---- Excel / CSV → the same table shape as docxTables: one table per sheet.
+   Real Excel dates & times are written out as dd/mm/yyyy and HH:MM so the
+   journey reader sees them exactly as it would in a Word table. ---- */
+function excelTables(wb){
+  const p2=n=>String(n).padStart(2,'0');
+  const cellText=c=>{
+    if(!c) return '';
+    if(c.t==='n' && c.z && XLSX.SSF.is_date(c.z)){
+      const mins=Math.round((c.v%1)*1440)%1440;   // nearest minute (stored times like 0.70833 are 16:59:59.9)
+      const d=XLSX.SSF.parse_date_code(Math.floor(c.v)); if(!d) return '';
+      const time=`${p2(Math.floor(mins/60))}:${p2(mins%60)}`, hasTime=mins>0;
+      if(c.v<1) return time;                                  // a time-only cell
+      return `${p2(d.d)}/${p2(d.m)}/${d.y}`+(hasTime?' '+time:'');
+    }
+    return aptText(c.w!=null?c.w:c.v);
+  };
+  return wb.SheetNames.map(n=>{
+    const ws=wb.Sheets[n]; if(!ws||!ws['!ref']) return [];
+    const R=XLSX.utils.decode_range(ws['!ref']);
+    const out=[];
+    for(let r=R.s.r;r<=R.e.r;r++){
+      const row=[];
+      for(let c=R.s.c;c<=R.e.c;c++) row.push({t:cellText(ws[XLSX.utils.encode_cell({r,c})]),cont:false,span:false});
+      out.push(row);
+    }
+    (ws['!merges']||[]).forEach(m=>{   // merged cells: copy the text, mark the copies as continuations
+      const top=out[m.s.r-R.s.r]?.[m.s.c-R.s.c]; if(!top) return;
+      for(let r=m.s.r;r<=m.e.r;r++) for(let c=m.s.c;c<=m.e.c;c++){
+        if(r===m.s.r&&c===m.s.c) continue;
+        const cell=out[r-R.s.r]?.[c-R.s.c]; if(!cell) continue;
+        cell.t=top.t; cell.cont=r>m.s.r; cell.span=c>m.s.c;
+      }
+    });
+    return out;
+  });
+}
 async function convertWord(file){
   if(!window.XLSX){ toast('Excel engine not loaded'); return; }
   try{
     const buf=await file.arrayBuffer(), b=new Uint8Array(buf);
-    let tables;
-    if(b[0]===0x50&&b[1]===0x4B) tables=docxTables(buf);
-    else if(b[0]===0xD0&&b[1]===0xCF){ alert('This is an old-format Word file (.doc).\n\nOpen it in Word, choose Save As → Word Document (.docx), then upload that file.'); return; }
+    const zipHas=p=>{ try{ return !!XLSX.CFB.find(XLSX.CFB.read(b,{type:'array'}),p); }catch(e){ return false; } };
+    const ext=(file.name.match(/\.([a-z0-9]+)$/i)||[])[1]?.toLowerCase()||'';
+    let tables, kind='Word';
+    if(ext==='csv'){ kind='Excel'; tables=excelTables(XLSX.read(new TextDecoder().decode(b),{type:'string',raw:true})); }
+    else if(b[0]===0x50&&b[1]===0x4B){
+      if(zipHas('/xl/workbook.xml')){ kind='Excel'; tables=excelTables(XLSX.read(b,{type:'array',cellNF:true})); }
+      else tables=docxTables(buf);
+    }
+    else if(b[0]===0xD0&&b[1]===0xCF){
+      if(/^xl/.test(ext) || zipHas('Workbook') || zipHas('Book')){ kind='Excel'; tables=excelTables(XLSX.read(b,{type:'array',cellNF:true})); }
+      else { alert('This is an old-format Word file (.doc).\n\nOpen it in Word, choose Save As → Word Document (.docx), then upload that file.'); return; }
+    }
     else tables=htmlTables(new TextDecoder().decode(b));
-    const {rows,skipped}=aptRowsFromTables(tables);
-    if(!rows.length){ alert('No journey table found in this Word file.\n\nThe table needs a heading row with From / To place and date columns.'); return; }
+    const layouts=aptLayouts(tables);
+    if(!layouts.length){ alert(`No journey table found in this ${kind} file.\n\nThe table needs rows with dates (e.g. 03/11/2026).`); return; }
+    const main=aptMainLayout(layouts);
+    const map=await confirmAptMapping(main); if(!map) return;
+    const {rows,skipped}=aptRowsFromLayouts(layouts,main,map);
+    if(!rows.length){ alert('No journeys could be read with this mapping.\n\nCheck that From Place and To Place point to the right columns.'); return; }
     let asked=false;   // ask about saving to the diary only on the first Excel click for this file
     openSheet('APT Excel', docAptPreview(rows,skipped,file.name), async ()=>{
       if(!asked){ asked=true; await offerSaveAptRows(rows); }
       exportAptExcel(rows);
     });
-  }catch(e){ console.warn('word convert',e); alert('Could not read this Word file.'); }
+  }catch(e){ console.warn('word/excel convert',e); alert('Could not read this file. Upload a Word (.docx) or Excel (.xlsx, .xls, .csv) file.'); }
 }
 
 /* ---- A small choice dialog: resolves with the key of the button tapped (null if closed). ---- */
-function askChoice(title, html, buttons){
+function askChoice(title, html, buttons, onOpen){
   return new Promise(res=>{
     const m=$('#askModal');
     $('#askTitle').textContent=title; $('#askMsg').innerHTML=html;
@@ -2286,7 +2409,8 @@ function askChoice(title, html, buttons){
     const done=k=>{ m.classList.remove('open'); m.onclick=null; res(k); };
     $$('#askBtns [data-k]').forEach(b=>b.onclick=ev=>{ ev.stopPropagation(); done(b.dataset.k); });
     m.onclick=ev=>{ if(ev.target===m) done(null); };
-    m.classList.add('open');
+    if(onOpen) onOpen(m);
+    m.classList.add('open'); m.querySelector('.modal-card').scrollTop=0;
   });
 }
 

@@ -480,3 +480,5 @@ input.pinmask::placeholder{ -webkit-text-security:none; text-security:none; lett
 .link-btn{background:none;border:none;color:var(--brand);font-weight:700;font-size:13px;
   margin-top:12px;width:100%;padding:6px;cursor:pointer}
 .link-btn:active{opacity:.7}
+
+.btn:disabled{opacity:.45;cursor:not-allowed}
