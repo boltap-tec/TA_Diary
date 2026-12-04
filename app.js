@@ -455,6 +455,7 @@ const I18N = { ta: {
   "GAR-14A + food certificate":"GAR-14A + உணவு சான்று","Tour Diary":"சுற்றுப்பயண நாட்குறிப்பு",
   "Fortnightly diary of journeys":"பயணங்களின் பட்ச நாட்குறிப்பு","Visit Report":"வருகை அறிக்கை",
   "Word / Excel → APT Excel":"Word / Excel → APT Excel","Convert a Word or Excel journey table for APT upload":"Word / Excel பயண அட்டவணையை APT பதிவேற்றத்திற்கு மாற்று",
+  "Select all shown":"காட்டப்பட்டவை அனைத்தும்","Clear":"அழி","🗑 Delete selected":"🗑 தேர்ந்தவற்றை நீக்கு",
   "Office hardware / software status":"அலுவலக வன்பொருள் / மென்பொருள் நிலை",
   // Visit form
   "Office Visit Report":"அலுவலக வருகை அறிக்கை","Office visited":"பார்வையிட்ட அலுவலகம்","Pincode":"பின்கோடு",
@@ -551,7 +552,11 @@ $('#userClose').onclick=()=>$('#userModal').classList.remove('open');
    HOME
    ========================================================= */
 let homeFilter='all';
-function monthEntries(){ const ym=todayISO().slice(0,7); return DB.e.filter(e=>(e.fromDate||'').slice(0,7)===ym); }
+const homeSel=new Set(); let homeShown=[];   // Diary multi-select (ids ticked / ids currently listed)
+// The Home summary covers the month of the latest date entered (the current month for a new user),
+// so it does not show an empty ₹0 card when the diary has not reached this month yet.
+function summaryMonth(){ const last=DB.e.reduce((mx,e)=>(e.fromDate||'')>mx?e.fromDate:mx,''); return (last||todayISO()).slice(0,7); }
+function monthEntries(){ const ym=summaryMonth(); return DB.e.filter(e=>(e.fromDate||'').slice(0,7)===ym); }
 // Mileage (km) of a journey: its distance when travelled by bike, else 0.
 const mileageKm=e=>String(e.mode||'').trim().toLowerCase()==='bike'?(+e.distance||0):0;
 function taOf(list, p){
@@ -599,7 +604,7 @@ function renderHome(){
   const L = s => (CURRENT_LANG==='ta' && I18N.ta[s]) ? I18N.ta[s] : s;   // local: global t() is shadowed below
   $('#balStatus').textContent = !p ? L('Setup') : ctx.ongoing ? (L('On tour')+' · '+L('Trip')+' '+ctx.tripNumber) : L('At HQ');
   const t=taOf(monthEntries(), p);
-  $('#balPeriod').textContent = new Date().toLocaleDateString('en-US',{month:'long',year:'numeric'});
+  $('#balPeriod').textContent = new Date(summaryMonth()+'-01T00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'});
   animateAmount(t.amount);
   $('#balStats').innerHTML=`
     ${bstat(monthEntries().length,L('Entries'))}
@@ -613,6 +618,9 @@ function renderHome(){
   const q=homeSearch.trim().toLowerCase();
   if(q) items=items.filter(e=>entryMatches(e,q));
   const box=$('#entryList');
+  const mine=new Set(DB.e.map(e=>e.id)); [...homeSel].forEach(id=>{ if(!mine.has(id)) homeSel.delete(id); });
+  homeShown=items.slice(0,120).map(e=>e.id);
+  updateSelBar();
   if(!DB.p){ box.innerHTML=`<div class="empty"><div class="big">👤</div>No officer selected.<br>Add your profile to begin.</div>`; return; }
   const head = q ? `<div class="search-count">${items.length} ${items.length===1?'match':'matches'}${items.length>120?' · showing first 120':''}</div>` : '';
   box.innerHTML = head + (items.length ? items.slice(0,120).map(renderEntryCard).join('')
@@ -647,9 +655,11 @@ function renderEntryCard(e){
     if(+e.days) tags.push(`<span class="tag day">${e.days} DA</span>`);
   }
   const time=(e.fromTime||e.toTime)?` · ${fmtTime(e.fromTime)}${e.toTime?(' → '+fmtTime(e.toTime)):''}`:'';
-  return `<div class="card">
+  const sel=homeSel.has(e.id);
+  return `<div class="card${sel?' selected':''}">
     <div class="card-top">
       <div class="card-head">
+        <label class="card-sel" title="Select"><input type="checkbox" data-sel="${e.id}"${sel?' checked':''} aria-label="Select entry"></label>
         <div class="card-icon ${m.cls}">${m.ic}</div>
         <div style="min-width:0">
           <div class="card-route">${esc(m.label)}</div>
@@ -668,9 +678,39 @@ function renderEntryCard(e){
 function bindCardActions(box){
   $$('[data-edit]',box).forEach(b=>b.onclick=()=>{ editingId=b.dataset.edit; go('entry'); loadEntryForm(b.dataset.edit); });
   $$('[data-del]',box).forEach(b=>b.onclick=()=>{
-    if(confirm('Delete this entry?')){ DB.allE=DB.allE.filter(e=>e.id!==b.dataset.del); sbDeleteEntry(b.dataset.del); toast('Entry deleted'); renderHome(); }
+    if(confirm('Delete this entry?')){ DB.allE=DB.allE.filter(e=>e.id!==b.dataset.del); sbDeleteEntry(b.dataset.del); homeSel.delete(b.dataset.del); toast('Entry deleted'); renderHome(); }
+  });
+  $$('[data-sel]',box).forEach(c=>c.onchange=()=>{
+    if(c.checked) homeSel.add(c.dataset.sel); else homeSel.delete(c.dataset.sel);
+    c.closest('.card').classList.toggle('selected',c.checked); updateSelBar();
   });
 }
+
+/* ---- Diary multi-select → bulk delete. The selection survives search / filter changes;
+   "Select all shown" works on the cards currently listed. ---- */
+function updateSelBar(){
+  const bar=$('#selBar'); if(!bar) return;
+  const n=homeSel.size;
+  bar.style.display=n?'':'none';
+  $('#selCount').textContent=`${n} selected`;
+  const all=$('#selAll'), shownSel=homeShown.filter(id=>homeSel.has(id)).length;
+  all.checked=homeShown.length>0 && shownSel===homeShown.length;
+  all.indeterminate=shownSel>0 && shownSel<homeShown.length;
+}
+$('#selAll').onchange=e=>{ homeShown.forEach(id=>e.target.checked?homeSel.add(id):homeSel.delete(id)); renderHome(); };
+$('#selClear').onclick=()=>{ homeSel.clear(); renderHome(); };
+$('#selDelete').onclick=()=>{
+  const ids=[...homeSel]; if(!ids.length) return;
+  const dates=[...new Set(sortEntries(DB.e.filter(e=>homeSel.has(e.id))).map(e=>fmtDate(e.fromDate)))];
+  const word=ids.length===1?'entry':'entries';
+  if(!confirm(`Delete ${ids.length} selected ${word}?\n\nDates: ${dates.slice(0,8).join(', ')}${dates.length>8?' …':''}\n\nThis cannot be undone.`)) return;
+  const gone=new Set(ids);
+  DB.allE=DB.allE.filter(e=>!gone.has(e.id));
+  ids.forEach(id=>sbDeleteEntry(id));
+  homeSel.clear();
+  toast(`${ids.length} ${word} deleted`);
+  renderHome();
+};
 // Diary search: matches dates (02/11/2026, 2/11, 02-11-2026, 2026-11-02, Monday, Nov)
 // and office / place names, plus purpose and leave type. All words must match.
 let homeSearch='';

@@ -98,6 +98,12 @@
       <input type="search" id="homeSearch" placeholder="Search by date or office name" data-i18n-ph="Search by date or office name" autocomplete="off" autocapitalize="off" spellcheck="false">
       <button type="button" class="search-clear" id="homeSearchClear" aria-label="Clear search">✕</button>
     </div>
+    <div class="sel-bar" id="selBar" style="display:none">
+      <label class="sel-all"><input type="checkbox" id="selAll"> <span data-i18n="Select all shown">Select all shown</span></label>
+      <span class="sel-count" id="selCount"></span>
+      <button type="button" class="mini" id="selClear" data-i18n="Clear">Clear</button>
+      <button type="button" class="mini del" id="selDelete" data-i18n="🗑 Delete selected">🗑 Delete selected</button>
+    </div>
     <div id="entryList" class="list"></div>
   </section>
 

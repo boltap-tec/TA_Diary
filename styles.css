@@ -482,3 +482,12 @@ input.pinmask::placeholder{ -webkit-text-security:none; text-security:none; lett
 .link-btn:active{opacity:.7}
 
 .btn:disabled{opacity:.45;cursor:not-allowed}
+
+/* Diary multi-select: tick boxes on the cards + a bar for bulk delete */
+.card-sel{display:flex;align-items:center;flex:0 0 auto;cursor:pointer;padding:4px 2px 4px 0}
+.card-sel input,.sel-all input{width:20px;height:20px;padding:0;margin:0;accent-color:var(--brand);cursor:pointer;flex:0 0 auto}
+.card.selected{border-color:var(--brand);box-shadow:0 0 0 2px rgba(123,17,19,.15),var(--shadow-sm)}
+.sel-bar{position:sticky;top:8px;z-index:20;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  background:#fff;border:1px solid var(--line);border-radius:14px;padding:9px 12px;margin:0 0 10px;box-shadow:var(--shadow-sm)}
+.sel-all{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;cursor:pointer;margin:0}
+.sel-count{font-size:13px;font-weight:700;color:var(--brand);flex:1}
