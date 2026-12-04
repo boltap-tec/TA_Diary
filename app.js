@@ -2257,8 +2257,101 @@ async function convertWord(file){
     else tables=htmlTables(new TextDecoder().decode(b));
     const {rows,skipped}=aptRowsFromTables(tables);
     if(!rows.length){ alert('No journey table found in this Word file.\n\nThe table needs a heading row with From / To place and date columns.'); return; }
-    openSheet('APT Excel', docAptPreview(rows,skipped,file.name), ()=>exportAptExcel(rows));
+    let asked=false;   // ask about saving to the diary only on the first Excel click for this file
+    openSheet('APT Excel', docAptPreview(rows,skipped,file.name), async ()=>{
+      if(!asked){ asked=true; await offerSaveAptRows(rows); }
+      exportAptExcel(rows);
+    });
   }catch(e){ console.warn('word convert',e); alert('Could not read this Word file.'); }
+}
+
+/* ---- A small choice dialog: resolves with the key of the button tapped (null if closed). ---- */
+function askChoice(title, html, buttons){
+  return new Promise(res=>{
+    const m=$('#askModal');
+    $('#askTitle').textContent=title; $('#askMsg').innerHTML=html;
+    $('#askBtns').innerHTML=buttons.map((b,i)=>
+      `<button class="btn ${b.primary?'primary':'ghost'} block" data-k="${b.key}" style="margin-top:${i?8:0}px">${esc(b.label)}</button>`).join('');
+    const done=k=>{ m.classList.remove('open'); m.onclick=null; res(k); };
+    $$('#askBtns [data-k]').forEach(b=>b.onclick=ev=>{ ev.stopPropagation(); done(b.dataset.k); });
+    m.onclick=ev=>{ if(ev.target===m) done(null); };
+    m.classList.add('open');
+  });
+}
+
+/* ---- Word → APT rows → diary entries for the signed-in officer ---- */
+const isoFromDMY=s=>{ const m=String(s||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m?`${m[3]}-${m[2]}-${m[1]}`:''; };
+function diaryMode(m){
+  const s=aptText(m).toLowerCase();
+  if(/rail|train/.test(s)) return 'Train';
+  if(/bus/.test(s)) return 'Bus';
+  if(/bike|two.?wheel|motor|scooter/.test(s)) return 'Bike';
+  if(/walk|foot/.test(s)) return 'Walk';
+  return aptText(m);
+}
+function aptRowsToEntries(rows){
+  const parent=(DB.p?.parent||'').trim().toLowerCase();
+  const list=rows.map(r=>{
+    const remarks=aptText(r[9]), mode=diaryMode(r[6]);
+    return { id:uid(), email:DB.active, today:'Outside', leaveType:'',
+      fromDate:isoFromDMY(r[0]), fromTime:r[1]||'', officeFrom:r[2],
+      toDate:isoFromDMY(r[3])||isoFromDMY(r[0]), toTime:r[4]||'', officeTo:r[5],
+      mode, distance:+r[7]||0, fare:/^(bike|walk)$/i.test(mode)?0:(+r[8]||0),
+      diaryDetail:remarks, diaryShort:'', taShort:remarks, purpose:remarks, days:0 };
+  }).filter(e=>e.fromDate);
+  // Trip numbers continue after the officer's existing trips; a leg ending at HQ closes the trip.
+  let trip=Math.max(0,...DB.e.map(e=>+e.trip||0))+1, open=false;
+  sortEntries(list).forEach(e=>{
+    e.trip=trip; e.tripType=open?'Return':'Start';
+    const home=parent && e.officeTo.trim().toLowerCase()===parent;
+    e.completed=home?'Yes':'No';
+    if(home){
+      // DA days for the day, as the entry form works it out: first start → this arrival, if any leg > 8 km
+      const day=list.filter(x=>x.fromDate===e.fromDate);
+      const start=day.map(x=>x.fromTime).filter(Boolean).sort()[0];
+      const maxDist=Math.max(0,...day.map(x=>x.distance));
+      if(start && e.toTime && maxDist>8) e.days=daFraction(tripHours(e.fromDate,start,e.toDate,e.toTime));
+      trip++; open=false;
+    } else open=true;
+  });
+  return list;
+}
+async function offerSaveAptRows(rows){
+  if(!DB.p || !DB.active){ toast('Set up a Profile to save journeys to the diary'); return; }
+  const who=esc(DB.p.name||DB.active);
+  const want=await askChoice('Save to your diary?',
+    `Do you also want to keep these <b>${rows.length}</b> journey(s) in the diary of <b>${who}</b>?<br>`+
+    `They can then be used later in TA bills, the diary and other reports.`,
+    [{key:'yes',label:'Yes, save to my diary',primary:true},{key:'no',label:'No, only download the Excel'}]);
+  if(want!=='yes') return;
+
+  const entries=aptRowsToEntries(rows);
+  if(!entries.length){ toast('No valid dates to save'); return; }
+  const norm=s=>String(s||'').trim().toLowerCase();
+  const mine=DB.e, usedDates=new Set(mine.map(e=>e.fromDate));
+  const isDup=n=>mine.some(e=>e.fromDate===n.fromDate && norm(e.officeFrom)===norm(n.officeFrom)
+    && norm(e.officeTo)===norm(n.officeTo) && (!e.fromTime||!n.fromTime||e.fromTime===n.fromTime));
+  const dups=entries.filter(isDup);
+  const onUsed=entries.filter(n=>usedDates.has(n.fromDate));
+  let toSave=entries;
+  if(onUsed.length){
+    const dates=[...new Set(onUsed.map(e=>e.fromDate))].sort();
+    const fresh=entries.filter(n=>!usedDates.has(n.fromDate));
+    const pick=await askChoice('Already in your diary',
+      (dups.length?`<b>${dups.length}</b> journey(s) look like duplicates — same date, time and places are already saved.<br>`:'')+
+      `<b>${onUsed.length}</b> journey(s) fall on ${dates.length} date(s) that already have diary entries:<br>`+
+      `<span style="font-size:13px">${dates.map(fmtDate).join(', ')}</span><br><br>`+
+      `Do you still want to keep them in the database?`,
+      [{key:'all',label:`Yes, save all ${entries.length} (keep duplicates)`,primary:true},
+       ...(fresh.length?[{key:'new',label:`Save only the ${fresh.length} on new dates`}]:[]),
+       {key:'none',label:'No, don\'t save'}]);
+    if(pick==='all') toSave=entries;
+    else if(pick==='new') toSave=fresh;
+    else { toast('Not saved to diary'); return; }
+  }
+  DB.allE=[...DB.allE, ...toSave];
+  toSave.forEach(sbUpsertEntry);
+  toast(`${toSave.length} journey(s) saved to diary ✓`);
 }
 $('#aptWordFile').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(f) convertWord(f); };
 $('#sheetApt').onclick=()=>{ if(sheetAptExport) sheetAptExport(); };
