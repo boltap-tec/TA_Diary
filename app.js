@@ -2089,16 +2089,38 @@ const APT_HEAD=['From Date','From Time','From Place','To Date','To Time','To Pla
 const aptText=s=>String(s??'').replace(/\s+/g,' ').trim();
 const aptMode=m=>{ m=aptText(m); return /^(by\s+)?train$/i.test(m)?'Rail':m; };   // APT's template calls it "Rail"
 const aptNum=v=>{ const m=String(v??'').replace(/,/g,'').match(/\d+(\.\d+)?/); return m?String(+m[0]):'0'; };
-/* APT accepts plain text only: letters, digits, spaces, "," and "." — at most 50 characters
-   (cut at a word boundary). Applied to the Remarks column only. */
+/* APT accepts plain text only: letters, digits and spaces — no symbols at all (not even , or .),
+   at most 50 characters (cut at a word boundary). Applied to the Remarks column only. */
 const APT_MAX=50, APT_TEXT_COLS=[9];   // Remarks
 function aptClean(s){
-  s=aptText(String(s??'').replace(/['"`‘’“”]/g,'').replace(/[^\p{L}\p{M}\p{N}\s,.]/gu,' ')).replace(/\s+([,.])/g,'$1').replace(/^[,.\s]+/,'');
+  s=aptText(String(s??'').replace(/['"`‘’“”]/g,'').replace(/[^\p{L}\p{M}\p{N}\s]/gu,' '));
   if(s.length<=APT_MAX) return s;
   const cut=s.slice(0,APT_MAX+1), sp=cut.lastIndexOf(' ');
-  return (sp>APT_MAX*0.6?cut.slice(0,sp):s.slice(0,APT_MAX)).replace(/[,.\s]+$/,'');
+  return (sp>APT_MAX*0.6?cut.slice(0,sp):s.slice(0,APT_MAX)).trim();
 }
 const aptCleanRow=r=>r.map((v,i)=>APT_TEXT_COLS.includes(i)?aptClean(v):v);
+
+/* Bike journeys: Fare Paid = km × the officer's Mileage fare (₹/km). The officer's
+   "Max bike distance" caps the km paid across the whole export, in date order, exactly as
+   the TA bill summary does — so the Bike fares always add up to the summary Mileage amount
+   and never exceed it. Rows after the cap is used up get 0. Distance stays the real km. */
+const aptIsBike=r=>diaryMode(r[6])==='Bike';
+function aptBikeFares(rows, p=DB.p){
+  const rate=+p?.mileage||0, max=+p?.maxBike||0;
+  if(!rate) return {rows, info:null};
+  const key=r=>{ const [d,m,y]=String(r[0]).split('/'); return `${y}-${m}-${d} ${r[1]||''}`; };
+  const out=rows.map(r=>r.slice());
+  let left=max>0?max:Infinity, km=0, paidKm=0;
+  out.map((r,i)=>i).filter(i=>aptIsBike(out[i])).sort((a,b)=>key(out[a])<key(out[b])?-1:key(out[a])>key(out[b])?1:a-b)
+    .forEach(i=>{
+      const d=+out[i][7]||0, use=Math.min(d,left);
+      km+=d; paidKm+=use; left-=use;
+      out[i][8]=String(+(use*rate).toFixed(2));
+    });
+  return {rows:out, info: km ? {rate,max,km,paidKm,amount:+(paidKm*rate).toFixed(2)} : null};
+}
+/* What goes into the APT sheet: bike fares worked out, Remarks cleaned, only the 10 APT columns. */
+const aptFinalRows=rows=>aptBikeFares(rows).rows.map(r=>aptCleanRow(r.slice(0,APT_HEAD.length)));
 
 function aptRowsFromEntries(){
   return entriesInRange().filter(e=>isField(e.today)).map(e=>[
@@ -2109,7 +2131,7 @@ function aptRowsFromEntries(){
 async function exportAptExcel(rows){
   if(!window.XLSX){ toast('Excel engine not loaded'); return; }
   if(!rows.length){ toast('No journeys in this period'); return; }
-  rows=rows.map(aptCleanRow);
+  rows=aptFinalRows(rows);
   const ws=XLSX.utils.aoa_to_sheet([APT_HEAD,...rows]);          // every value is a string → text cells
   Object.keys(ws).forEach(k=>{ if(/^[AD]\d+$/.test(k)) ws[k].z='@'; });   // date columns: Text format, as in the template
   const wb=XLSX.utils.book_new();
@@ -2208,6 +2230,7 @@ function aptColumns(heads){
     if(/distance|\bdist\b|\bkms?\b/.test(s)) return put('dist',i);
     if(/fare/.test(s)) return put('fare',i);
     if(/\bmode\b|convey/.test(s)) return put('mode',i);
+    if(/\bdays\b|no\.?\s*of\s*days?|\bda\s*days?\b/.test(s)) return put('days',i);
     const side=/\bfrom\b|depart/.test(s)?'from':/\bto\b|arriv/.test(s)?'to':'';
     const date=/\bdate\b/.test(s), time=/\btime\b|\bhours?\b|\bhrs\b/.test(s);
     if(date) put(side+'Date',i);
@@ -2222,11 +2245,13 @@ function aptColumns(heads){
   const out={}; APT_FIELDS.forEach(f=>{ if(m[f.k]!==undefined) out[f.k]=m[f.k]; });
   return out;
 }
-/* The APT columns, in sheet order; `req` = needed to read a journey at all. */
+/* The APT columns, in sheet order; `req` = needed to read a journey at all.
+   `db` = not an APT column: only kept with the journey when it is saved to the diary. */
 const APT_FIELDS=[
   {k:'fromDate',l:'From Date',req:1},{k:'fromTime',l:'From Time'},{k:'fromPlace',l:'From Place',req:1},
   {k:'toDate',l:'To Date'},{k:'toTime',l:'To Time'},{k:'toPlace',l:'To Place',req:1},
-  {k:'mode',l:'Mode'},{k:'dist',l:'Distance (Km)'},{k:'fare',l:'Fare Paid'},{k:'remarks',l:'Remarks'}];
+  {k:'mode',l:'Mode'},{k:'dist',l:'Distance (Km)'},{k:'fare',l:'Fare Paid'},{k:'remarks',l:'Remarks'},
+  {k:'days',l:'No. of days',db:1}];
 const aptMapOk=m=>!!m && APT_FIELDS.every(f=>!f.req||m[f.k]!==undefined);
 
 /* Every table that holds dated rows: its headings (text above the first dated row),
@@ -2269,7 +2294,8 @@ function aptRowsFromLayouts(layouts, main, mainMap){
       const fromDate=ownDate||prevDate; prevDate=fromDate;
       const time=side=>aptTime(cell(side+'Time')||cell(side+'Date'));   // "Date & Time" columns hold both
       rows.push([fromDate, time('from'), fromPlace, aptDate(cell('toDate'))||fromDate, time('to'), toPlace,
-        aptMode(cell('mode')), num('dist'), num('fare'), cell('remarks')]);
+        aptMode(cell('mode')), num('dist'), num('fare'), cell('remarks'),
+        map.days===undefined?'':num('days')]);   // [10] = No. of days: for the diary only, never exported
     });
   });
   return {rows,skipped};
@@ -2287,9 +2313,10 @@ async function askAptMapping(L, start){
   const opts=sel=>`<option value="">— Not in file —</option>`+L.heads.map((h,i)=>
     `<option value="${i}"${sel===i?' selected':''}>${esc(aptColName(L,i))}${L.sample[i]?' (e.g. '+esc(L.sample[i].slice(0,24))+')':''}</option>`).join('');
   const html=`Pick which column of your file goes into each APT column. <b>*</b> = needed.<br>
-    <span style="font-size:12px">If From / To Time is not set, the time is read from the Date column.</span>
+    <span style="font-size:12px">If From / To Time is not set, the time is read from the Date column.
+    <b>No. of days</b> is not put in the APT Excel — it is only saved with the journeys in your diary.</span>
     <div style="margin-top:12px">${APT_FIELDS.map(f=>`
-      <label style="display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center;margin:0 0 6px;font-size:13px;font-weight:700;color:var(--ink)">${f.l}${f.req?' *':''}
+      <label style="display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center;margin:0 0 6px;font-size:13px;font-weight:700;color:var(--ink)">${f.l}${f.req?' *':''}${f.db?'<br><span style="font-weight:400;font-size:11px">diary only</span>':''}
         <select data-f="${f.k}" style="padding:8px 10px;font-size:13px">${opts(start[f.k])}</select></label>`).join('')}</div>`;
   const read=()=>{ const m={}; $$('#askMsg select[data-f]').forEach(s=>{ if(s.value!=='') m[s.dataset.f]=+s.value; }); return m; };
   const k=await askChoice('Map columns', html,
@@ -2302,8 +2329,8 @@ function aptMappingSummary(L,map){
   const unused=aptUnused(L,map);
   return `<table class="aptt" style="width:100%;font-size:13px"><thead><tr><th>APT column</th><th>From your file</th><th>Sample</th></tr></thead><tbody>
     ${APT_FIELDS.map(f=>{ const i=map[f.k];
-      return `<tr><td><b>${f.l}</b></td>`+(i===undefined
-        ? `<td class="aptmiss" colspan="2">${/Time$/.test(f.k)?'— (taken from the Date column)':/^toDate$/.test(f.k)?'— (same as From Date)':'— (left blank)'}</td>`
+      return `<tr><td><b>${f.l}</b>${f.db?'<br><span style="font-size:11px">diary only, not in APT</span>':''}</td>`+(i===undefined
+        ? `<td class="aptmiss" colspan="2">${/Time$/.test(f.k)?'— (taken from the Date column)':/^toDate$/.test(f.k)?'— (same as From Date)':f.k==='days'?'— (worked out from the times)':'— (left blank)'}</td>`
         : `<td>${esc(aptColName(L,i))}</td><td>${esc(L.sample[i]||'')}</td>`)+`</tr>`; }).join('')}
     </tbody></table>`+
     (unused.length?`<div style="margin-top:10px;font-size:13px">Not used: ${unused.map(i=>esc(aptColName(L,i))).join(', ')}</div>`:'');
@@ -2325,11 +2352,15 @@ async function confirmAptMapping(L){
 
 function docAptPreview(rows,skipped,name){
   const missing=rows.filter(r=>r.slice(0,7).some(v=>!v)).length;
+  const bike=aptBikeFares(rows).info, shown=aptFinalRows(rows);
+  const bikeNote=bike?` Bike fare = km × ₹${bike.rate}`+(bike.max>0?`, limited to the maximum ${bike.max} km`:'')+
+    `: ${bike.paidKm} of ${bike.km} km paid = <b>₹${bike.amount}</b> (same as the Mileage in the TA bill summary).`:
+    (rows.some(aptIsBike)&&!(+DB.p?.mileage)?' Bike fare is not worked out — set the Mileage fare (₹/km) in your Profile.':'');
   return `<div class="doc">
     <h2>APT Excel — ${esc(name)}</h2>
-    <div class="kv"><b>${rows.length}</b> journey(s) found.${skipped?` <b>${skipped}</b> dated row(s) without From / To place were left out.`:''}${missing?` <b>${missing}</b> row(s) have blank cells (shaded) — fill them in the Excel before uploading.`:''}</div>
+    <div class="kv"><b>${rows.length}</b> journey(s) found.${skipped?` <b>${skipped}</b> dated row(s) without From / To place were left out.`:''}${missing?` <b>${missing}</b> row(s) have blank cells (shaded) — fill them in the Excel before uploading.`:''}${bikeNote}</div>
     <table class="aptt"><thead><tr>${APT_HEAD.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map(aptCleanRow).map(r=>`<tr>${r.map((v,i)=>`<td${!v&&i<7?' class="aptmiss"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <tbody>${shown.map(r=>`<tr>${r.map((v,i)=>`<td${!v&&i<7?' class="aptmiss"':''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
   </div>`;
 }
 /* ---- Excel / CSV → the same table shape as docxTables: one table per sheet.
@@ -2391,11 +2422,8 @@ async function convertWord(file){
     const map=await confirmAptMapping(main); if(!map) return;
     const {rows,skipped}=aptRowsFromLayouts(layouts,main,map);
     if(!rows.length){ alert('No journeys could be read with this mapping.\n\nCheck that From Place and To Place point to the right columns.'); return; }
-    let asked=false;   // ask about saving to the diary only on the first Excel click for this file
-    openSheet('APT Excel', docAptPreview(rows,skipped,file.name), async ()=>{
-      if(!asked){ asked=true; await offerSaveAptRows(rows); }
-      exportAptExcel(rows);
-    });
+    await offerSaveAptRows(rows);   // right after the mapping is confirmed: keep these journeys in the diary?
+    openSheet('APT Excel', docAptPreview(rows,skipped,file.name), ()=>exportAptExcel(rows));
   }catch(e){ console.warn('word/excel convert',e); alert('Could not read this file. Upload a Word (.docx) or Excel (.xlsx, .xls, .csv) file.'); }
 }
 
@@ -2426,13 +2454,14 @@ function diaryMode(m){
 }
 function aptRowsToEntries(rows){
   const parent=(DB.p?.parent||'').trim().toLowerCase();
+  const fileDays=rows.some(r=>r[10]!==undefined&&r[10]!=='');   // "No. of days" column was mapped
   const list=rows.map(r=>{
     const remarks=aptText(r[9]), mode=diaryMode(r[6]);
     return { id:uid(), email:DB.active, today:'Outside', leaveType:'',
       fromDate:isoFromDMY(r[0]), fromTime:r[1]||'', officeFrom:r[2],
       toDate:isoFromDMY(r[3])||isoFromDMY(r[0]), toTime:r[4]||'', officeTo:r[5],
       mode, distance:+r[7]||0, fare:/^(bike|walk)$/i.test(mode)?0:(+r[8]||0),
-      diaryDetail:remarks, diaryShort:'', taShort:remarks, purpose:remarks, days:0 };
+      diaryDetail:remarks, diaryShort:'', taShort:remarks, purpose:remarks, days:fileDays?(+r[10]||0):0 };
   }).filter(e=>e.fromDate);
   // Trip numbers continue after the officer's existing trips; a leg ending at HQ closes the trip.
   let trip=Math.max(0,...DB.e.map(e=>+e.trip||0))+1, open=false;
@@ -2440,14 +2469,14 @@ function aptRowsToEntries(rows){
     e.trip=trip; e.tripType=open?'Return':'Start';
     const home=parent && e.officeTo.trim().toLowerCase()===parent;
     e.completed=home?'Yes':'No';
-    if(home){
+    if(home && !fileDays){
       // DA days for the day, as the entry form works it out: first start → this arrival, if any leg > 8 km
       const day=list.filter(x=>x.fromDate===e.fromDate);
       const start=day.map(x=>x.fromTime).filter(Boolean).sort()[0];
       const maxDist=Math.max(0,...day.map(x=>x.distance));
       if(start && e.toTime && maxDist>8) e.days=daFraction(tripHours(e.fromDate,start,e.toDate,e.toTime));
-      trip++; open=false;
-    } else open=true;
+    }
+    if(home){ trip++; open=false; } else open=true;
   });
   return list;
 }
@@ -2457,7 +2486,7 @@ async function offerSaveAptRows(rows){
   const want=await askChoice('Save to your diary?',
     `Do you also want to keep these <b>${rows.length}</b> journey(s) in the diary of <b>${who}</b>?<br>`+
     `They can then be used later in TA bills, the diary and other reports.`,
-    [{key:'yes',label:'Yes, save to my diary',primary:true},{key:'no',label:'No, only download the Excel'}]);
+    [{key:'yes',label:'Yes, save to my diary',primary:true},{key:'no',label:'No, only make the APT Excel'}]);
   if(want!=='yes') return;
 
   const entries=aptRowsToEntries(rows);
