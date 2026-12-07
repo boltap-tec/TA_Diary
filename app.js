@@ -2159,8 +2159,11 @@ function aptBikeFares(rows, p=DB.p){
     });
   return {rows:out, info: km ? {rate,max,km,paidKm,amount:+(paidKm*rate).toFixed(2)} : null};
 }
-/* What goes into the APT sheet: bike fares worked out, Remarks cleaned, only the 10 APT columns. */
-const aptFinalRows=rows=>aptBikeFares(rows).rows.map(r=>aptCleanRow(r.slice(0,APT_HEAD.length)));
+/* What goes into the APT sheet: bike fares worked out, Remarks cleaned, only the 10 APT columns.
+   APT takes Mode of travel as "Road" for every journey (Bike, Bus, Jeep, …) — set here, after the
+   bike fares, so the real mode is still used for those and for saving to the diary. */
+const APT_MODE='Road';
+const aptFinalRows=rows=>aptBikeFares(rows).rows.map(r=>{ r=r.slice(0,APT_HEAD.length); r[6]=APT_MODE; return aptCleanRow(r); });
 
 function aptRowsFromEntries(){
   return entriesInRange().filter(e=>isField(e.today)).map(e=>[
