@@ -433,6 +433,7 @@ const I18N = { ta: {
   "All":"அனைத்தும்","Tour":"சுற்றுப்பயணம்","Office":"அலுவலகம்","Leave":"விடுப்பு",
   "First entry":"முதல் பதிவு","Pick your own date to start":"தொடங்க உங்கள் தேதியைத் தேர்வுசெய்யவும்",
   "Entries":"பதிவுகள்","Bike km":"பைக் கி.மீ","DA days":"DA நாட்கள்","Fare":"கட்டணம்",
+  "km left":"கி.மீ மீதம்","Limit reached":"வரம்பு எட்டியது","Over limit by":"வரம்பை மீறியது",
   "Setup":"அமைவு","Trip":"பயணம்","Start Trip":"பயணம் தொடங்கு","Continue Trip":"பயணம் தொடர்","Return":"திரும்புதல்","Sunday — Holiday":"ஞாயிறு — விடுமுறை",
   // Entry form
   "New daily entry":"புதிய தினசரி பதிவு","Edit entry":"பதிவைத் திருத்து","Today's work":"இன்றைய பணி",
@@ -611,6 +612,7 @@ function renderHome(){
     ${bstat(t.bikeDist.toFixed(0),L('Bike km'))}
     ${bstat(t.days.toFixed(1),L('DA days'))}
     ${bstat('₹'+t.fare.toFixed(0),L('Fare'))}`;
+  renderBikeMeter(t.bikeDist, +p?.maxBike||0, L);
 
   let items=sortEntries(DB.e).reverse();
   if(homeFilter==='Leave') items=items.filter(e=>isLeave(e.today));
@@ -629,6 +631,24 @@ function renderHome(){
   bindCardActions(box);
 }
 const bstat=(n,l)=>`<div class="bstat"><div class="bstat-n">${n}</div><div class="bstat-l">${l}</div></div>`;
+/* Home card bike meter: the bike rides along the road to covered ÷ max bike km.
+   Shown only when the officer has set a Max bike distance. */
+function renderBikeMeter(km, max, L){
+  const box=$('#bikeMeter'); if(!box) return;
+  if(!(max>0)){ box.hidden=true; return; }
+  const first=box.hidden; box.hidden=false;
+  const pct=Math.min(100, km/max*100), over=km>max;
+  $('#bmCovered').textContent=Math.round(km);
+  $('#bmMax').textContent=Math.round(max);
+  $('#bmFoot').textContent = over ? `${L('Over limit by')} ${Math.round(km-max)} km`
+    : km>=max ? L('Limit reached') : `${Math.round(max-km)} ${L('km left')}`;
+  box.classList.toggle('over', over);
+  box.classList.remove('parked');
+  const set=()=>{ $('#bmFill').style.width=pct+'%'; $('#bmBike').style.left=pct+'%'; };
+  if(first){ $('#bmFill').style.width='0%'; $('#bmBike').style.left='0%'; requestAnimationFrame(()=>requestAnimationFrame(set)); }
+  else set();
+  clearTimeout(box._park); box._park=setTimeout(()=>box.classList.add('parked'), 1700);   // wheels stop once it arrives
+}
 function animateAmount(target){
   const el=$('#balAmount'); const start=+el.dataset.v||0; const t0=performance.now(); const dur=550;
   el.dataset.v=target;

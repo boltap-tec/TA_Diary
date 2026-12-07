@@ -61,6 +61,25 @@
       </div>
       <div class="balance-amt">₹<span id="balAmount">0</span></div>
       <div class="balance-sub" data-i18n="Estimated travelling allowance">Estimated travelling allowance</div>
+      <!-- Bike km covered vs the officer's max bike km: a bike rides along a road to the covered point -->
+      <div class="bikemeter" id="bikeMeter" hidden>
+        <div class="bm-head"><span id="bmCovered">0</span><span class="bm-of"> / <span id="bmMax">0</span> km</span></div>
+        <div class="bm-road">
+          <div class="bm-fill" id="bmFill"></div>
+          <div class="bm-lane"></div>
+          <span class="bm-flag" aria-hidden="true">🏁</span>
+          <div class="bm-bike" id="bmBike" aria-hidden="true">
+            <svg viewBox="0 0 40 24" width="44" height="27">
+              <g class="bm-wheel"><circle cx="8" cy="17" r="5.5"/><path d="M8 11.5v11M2.5 17h11"/></g>
+              <g class="bm-wheel"><circle cx="32" cy="17" r="5.5"/><path d="M32 11.5v11M26.5 17h11"/></g>
+              <path class="bm-frame" d="M8 17l7-8h9l8 8M15 9l-2-3h-3M24 9l3-4h4M19 9l-3 8h-8"/>
+              <circle class="bm-rider" cx="20" cy="3.2" r="2.4"/>
+              <path class="bm-rider-b" d="M20 5.5l-2 4.5h5"/>
+            </svg>
+          </div>
+        </div>
+        <div class="bm-foot" id="bmFoot"></div>
+      </div>
       <div class="balance-stats" id="balStats"></div>
     </div>
 
