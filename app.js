@@ -607,11 +607,15 @@ function renderHome(){
   const t=taOf(monthEntries(), p);
   $('#balPeriod').textContent = new Date(summaryMonth()+'-01T00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'});
   animateAmount(t.amount);
-  $('#balStats').innerHTML=`
+  const stats=$('#balStats'), statsHtml=`
     ${bstat(monthEntries().length,L('Entries'))}
     ${bstat(t.bikeDist.toFixed(0),L('Bike km'))}
     ${bstat(t.days.toFixed(1),L('DA days'))}
     ${bstat('₹'+t.fare.toFixed(0),L('Fare'))}`;
+  if(stats.innerHTML!==statsHtml){                  // tiles pop in one by one, only when the numbers change
+    stats.innerHTML=statsHtml;
+    stats.classList.remove('pop'); void stats.offsetWidth; stats.classList.add('pop');
+  }
   renderBikeMeter(t.bikeDist, +p?.maxBike||0, L);
 
   let items=sortEntries(DB.e).reverse();
@@ -637,17 +641,45 @@ function renderBikeMeter(km, max, L){
   const box=$('#bikeMeter'); if(!box) return;
   if(!(max>0)){ box.hidden=true; return; }
   const first=box.hidden; box.hidden=false;
-  const pct=Math.min(100, km/max*100), over=km>max;
-  $('#bmCovered').textContent=Math.round(km);
+  const pct=Math.min(100, km/max*100), over=km>max, reached=km>=max;
   $('#bmMax').textContent=Math.round(max);
   $('#bmFoot').textContent = over ? `${L('Over limit by')} ${Math.round(km-max)} km`
-    : km>=max ? L('Limit reached') : `${Math.round(max-km)} ${L('km left')}`;
+    : reached ? L('Limit reached') : `${Math.round(max-km)} ${L('km left')}`;
   box.classList.toggle('over', over);
-  box.classList.remove('parked');
+  const key=pct+'|'+Math.round(km);
+  if(!first && box._key===key) return;            // nothing moved: leave the bike parked
+  const fromKm=first?0:(box._km||0); box._key=key; box._km=km;
+  const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  box.classList.remove('parked','arrived');
   const set=()=>{ $('#bmFill').style.width=pct+'%'; $('#bmBike').style.left=pct+'%'; };
   if(first){ $('#bmFill').style.width='0%'; $('#bmBike').style.left='0%'; requestAnimationFrame(()=>requestAnimationFrame(set)); }
   else set();
-  clearTimeout(box._park); box._park=setTimeout(()=>box.classList.add('parked'), 1700);   // wheels stop once it arrives
+  countUp($('#bmCovered'), fromKm, km, still?0:1400);   // km counts up as the bike rides
+  clearTimeout(box._park);
+  box._park=setTimeout(()=>{                       // bike arrives: wheels and puffs stop
+    box.classList.add('parked');
+    if(reached){ box.classList.add('arrived'); if(!still) bikeSparkles(box); }   // flag waves + gold burst
+  }, still?0:1500);
+}
+function countUp(el, from, to, dur){
+  cancelAnimationFrame(el._raf);
+  if(!dur){ el.textContent=Math.round(to); return; }
+  const t0=performance.now();
+  const step=now=>{ const k=Math.min(1,(now-t0)/dur), e=1-Math.pow(1-k,3);
+    el.textContent=Math.round(from+(to-from)*e); if(k<1) el._raf=requestAnimationFrame(step); };
+  el._raf=requestAnimationFrame(step);
+  clearTimeout(el._end); el._end=setTimeout(()=>{ cancelAnimationFrame(el._raf); el.textContent=Math.round(to); }, dur+50);   // always land on the exact km
+}
+function bikeSparkles(box){
+  const at=box.querySelector('.bm-flag'); if(!at) return;
+  for(let i=0;i<10;i++){
+    const s=document.createElement('i'); s.className='bm-spark';
+    const a=Math.PI*2*i/10+Math.random()*.4, r=18+Math.random()*14;
+    s.style.setProperty('--dx',(Math.cos(a)*r).toFixed(1)+'px');
+    s.style.setProperty('--dy',(Math.sin(a)*r).toFixed(1)+'px');
+    s.style.animationDelay=(Math.random()*.12).toFixed(2)+'s';
+    at.appendChild(s); setTimeout(()=>s.remove(), 1100);
+  }
 }
 function animateAmount(target){
   const el=$('#balAmount'); const start=+el.dataset.v||0; const t0=performance.now(); const dur=550;
