@@ -340,7 +340,7 @@ input:focus,select:focus,textarea:focus,
 .sheet-body.pdfexport .doc + .doc{page-break-before:always;break-before:page}
 
 /* ---------- Printed document ---------- */
-.doc{background:#fff;width:200mm;max-width:100%;padding:14mm 13mm;color:#000;
+.doc{background:#fff;width:200mm;max-width:100%;padding:14mm 6mm;color:#000;
   font-family:var(--doc-font);font-size:var(--doc-size);line-height:1.55;box-shadow:0 6px 24px rgba(0,0,0,.35)}
 .doc h1{font-size:14px;text-align:center;margin:0 0 2px;letter-spacing:.02em}
 .doc h2{font-size:13px;text-align:center;font-weight:700;margin:0 0 10px}
@@ -353,6 +353,10 @@ input:focus,select:focus,textarea:focus,
 .doc th{text-align:center;font-size:.86em;font-weight:700;background:#fff}
 .doc .tot td{font-weight:700;background:#fff}
 .doc .dtcell{white-space:normal}
+/* TA bill journey table: tighter cells so the Purpose column gets the room */
+.doc table.tatbl th,.doc table.tatbl td{padding:4px 4px}
+.doc table.tatbl td{overflow-wrap:normal;word-wrap:normal}
+.doc table.tatbl td:last-child{overflow-wrap:break-word;word-wrap:break-word}
 /* Diary tables keep the original auto layout / natural wrapping (the fixed-layout
    change above is only for the TA Bill). Restores the previous Diary look. */
 .doc table.diaryjt,.doc table.desct{table-layout:auto}
