@@ -1549,10 +1549,12 @@ function docTA(){
     <h1>TRAVELLING ALLOWANCE BILL FOR TOUR</h1>
     <div class="center small">(This bill should be prepared in duplicate — one for payment and other as office copy)</div>
     <div class="center" style="font-weight:700;margin:8px 0">PART-A (To be filled in by the Government servant)</div>
-    <div class="kv">1. Name &nbsp;: <b>${esc(p.name)}</b></div>
-    <div class="kv">2. Designation &nbsp;: <b>${esc(p.desg)}</b></div>
-    <div class="kv">3. Pay Rs &nbsp;: <b>${esc(p.basic)}</b> (basic)</div>
-    <div class="kv">4. Headquarters &nbsp;: <b>${esc(p.parent)} - ${esc(p.pincode)}</b></div>
+    <table class="nb kvt">
+      <tr><td class="kvl">1. Name</td><td class="kvc">:</td><td><b>${esc(p.name)}</b></td></tr>
+      <tr><td class="kvl">2. Designation</td><td class="kvc">:</td><td><b>${esc(p.desg)}</b></td></tr>
+      <tr><td class="kvl">3. Pay Rs</td><td class="kvc">:</td><td><b>${esc(p.basic)}</b> (basic)</td></tr>
+      <tr><td class="kvl">4. Headquarters</td><td class="kvc">:</td><td><b>${esc(p.parent)} - ${esc(p.pincode)}</b></td></tr>
+    </table>
     <div class="kv">5. Details and purposes of Journey(s) performed &nbsp; <b>${periodLabel()}</b></div>
     <table class="tatbl">
       <colgroup><col style="width:11%"><col style="width:13.25%"><col style="width:11%"><col style="width:13.25%"><col style="width:5.5%">
@@ -1826,13 +1828,31 @@ function blobToBase64(blob){
 
 /* ---- Word (.doc) ---- */
 function reportWordBlob(){
+  // Work on a copy: Word can't show <input>s, and it reads column widths from cells, not <col>.
+  const src=$('#sheetBody'), body=src.cloneNode(true);
+  const live=src.querySelectorAll('input.docinp');
+  body.querySelectorAll('input.docinp').forEach((inp,i)=>{
+    const v=parseFloat(live[i]&&live[i].value)||0;
+    inp.replaceWith(document.createTextNode(v.toFixed(2)));
+  });
+  body.querySelectorAll('table').forEach(t=>{
+    const cols=[...t.querySelectorAll('colgroup col')].map(c=>c.style.width);
+    if(!cols.length) return;
+    t.querySelectorAll('thead tr').forEach(tr=>{
+      if(tr.children.length!==cols.length) return;
+      [...tr.children].forEach((c,i)=>{ c.setAttribute('width',cols[i]); c.style.width=cols[i]; });
+    });
+  });
   const html='<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">'
     +'<head><meta charset="utf-8"><style>'
+    // A4 with narrow sides (same as print) — without this Word uses 1-inch margins
+    +'@page WordSection1{size:595.3pt 841.9pt;margin:34pt 23pt 34pt 23pt}div.WordSection1{page:WordSection1}'
     +'body{font-family:'+getComputedStyle(document.documentElement).getPropertyValue('--doc-font')+';}'
     +'table{border-collapse:collapse;width:100%}td,th{border:1px solid #000;padding:4px 6px;font-size:11px;vertical-align:top}'
+    +'.nb td{border:none}table.kvt{width:auto}table.kvt td{padding:1px 0}td.kvl{width:110px;white-space:nowrap}td.kvc{width:14px;text-align:center}table.tatbl td,table.tatbl th{padding:3px 4px}.dtcell{white-space:nowrap}'
     +'h1{font-size:15px;text-align:center}h2{font-size:13px;text-align:center}.right{text-align:right}.center{text-align:center}.num{text-align:right}'
-    +'.doc{page-break-after:always}.sign{display:flex;justify-content:space-between;margin-top:30px}</style></head><body>'
-    + $('#sheetBody').innerHTML + '</body></html>';
+    +'.doc{page-break-after:always}.sign{display:flex;justify-content:space-between;margin-top:30px}</style></head><body><div class="WordSection1">'
+    + body.innerHTML + '</div></body></html>';
   return new Blob(['﻿'+html],{type:'application/msword'});
 }
 
@@ -1842,7 +1862,10 @@ function reportPdfBlob(){
   const opt={
     margin:[8,8,8,8],
     image:{type:'jpeg',quality:0.98},
-    html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff',scrollX:0,scrollY:0},
+    // windowWidth = width without the scrollbar: html2pdf centres its copy of the page, and
+    // html2canvas renders it in a scrollbar-less frame — a width mismatch shifts the copy
+    // ~8px right and clips the right edge (table border, "Sub-Bill No").
+    html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff',scrollX:0,scrollY:0,windowWidth:document.documentElement.clientWidth},
     jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},
     // page breaks come from CSS (.doc + .doc) so there's no blank leading page
     pagebreak:{mode:['css','legacy'],avoid:['tr']}

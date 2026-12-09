@@ -335,7 +335,7 @@ input:focus,select:focus,textarea:focus,
    A4 document identically on every device (no shrink, no shift/clipping). */
 .sheet-body.pdfexport{width:733px;max-width:none;padding:0;display:block}
 /* 733px = A4 (210mm) minus the 8mm+8mm PDF margins at 96dpi — html2pdf clips anything wider */
-.sheet-body.pdfexport .doc{width:733px;max-width:none;margin:0 0 8px;box-shadow:none}
+.sheet-body.pdfexport .doc{width:733px;max-width:none;margin:0 0 8px;box-shadow:none;padding-left:0;padding-right:0}   /* the PDF's own 8mm margin is the side space — same as print */
 /* Break before each subsequent page — NOT before the first (that made html2pdf
    emit a blank leading page). html2pdf reads this via its 'css' pagebreak mode. */
 .sheet-body.pdfexport .doc + .doc{page-break-before:always;break-before:page}
@@ -377,6 +377,11 @@ input:focus,select:focus,textarea:focus,
 .doc .docinp::-webkit-inner-spin-button,.doc .docinp::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .doc .kv{margin:2px 0}
 .doc .nb td{border:none;padding:2px 4px;background:#fff}
+/* Name / Designation / Pay / HQ — colons in one straight column */
+.doc table.kvt{width:auto;margin:0;table-layout:auto}
+.doc table.kvt td{padding:2px 0;font-size:inherit;vertical-align:top}
+.doc table.kvt td.kvl{width:110px;white-space:nowrap}
+.doc table.kvt td.kvc{width:14px;text-align:center}
 .doc .sign{display:flex;justify-content:space-between;margin-top:34px;gap:20px}
 .doc .muted{color:#555}
 .doc hr{border:none;border-top:1px solid #999;margin:12px 0}
@@ -484,7 +489,7 @@ input:focus,select:focus,textarea:focus,
   #app,.appbar,.tabbar,.sheet-bar,.no-print{display:none!important}   /* only the document sheet prints */
   .sheet{position:static;background:#fff}
   .sheet-body{padding:0;display:block}
-  .doc{box-shadow:none;width:auto;max-width:none;margin:0;padding:0;font-size:11.5px;page-break-after:always}
+  .doc,.sheet-body .doc{box-shadow:none;width:auto;max-width:none;margin:0;padding:0;font-size:11.5px;page-break-after:always}
   .doc:last-child{page-break-after:auto}
   /* table-layout:fixed + wrap already in base CSS keep the sheet aligned to both margins */
   tr,thead,.sign,ol{page-break-inside:avoid}   /* keep rows/blocks whole — no half pages */
